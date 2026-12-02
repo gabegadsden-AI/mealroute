@@ -3,6 +3,7 @@ import "../../auth.css";
 
 import { useState } from "react";
 import { createClient } from "../../../lib/supabase/client";
+import { friendlyAuthError } from "../../../lib/auth-errors";
 
 export default function UpdatePasswordPage() {
   const [password, setPassword] = useState("");
@@ -25,7 +26,7 @@ export default function UpdatePasswordPage() {
     const supabase = createClient();
     const { error: updateError } = await supabase.auth.updateUser({ password });
     if (updateError) {
-      setError(updateError.message);
+      setError(friendlyAuthError(updateError, "We couldn't update your password. Please try again."));
       setLoading(false);
       return;
     }

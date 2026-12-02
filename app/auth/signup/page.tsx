@@ -4,6 +4,7 @@ import "../../auth.css";
 import Link from "next/link";
 import { useState } from "react";
 import { createClient } from "../../../lib/supabase/client";
+import { friendlyAuthError } from "../../../lib/auth-errors";
 
 export default function SignupPage() {
   const [email, setEmail] = useState("");
@@ -43,7 +44,7 @@ export default function SignupPage() {
       } else if (msg.includes("password") && msg.includes("weak")) {
         setError("Please choose a stronger password (at least 8 characters).");
       } else {
-        setError(signUpError.message);
+        setError(friendlyAuthError(signUpError, "We couldn't create your account. Please try again."));
       }
       setLoading(false);
       return;

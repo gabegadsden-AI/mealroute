@@ -4,6 +4,7 @@ import "../../auth.css";
 import Link from "next/link";
 import { useState } from "react";
 import { createClient } from "../../../lib/supabase/client";
+import { friendlyAuthError } from "../../../lib/auth-errors";
 
 export default function ForgotPasswordPage() {
   const [email, setEmail] = useState("");
@@ -20,7 +21,7 @@ export default function ForgotPasswordPage() {
       redirectTo: `${window.location.origin}/auth/callback?next=/auth/update-password`,
     });
     if (resetError) {
-      setError(resetError.message);
+      setError(friendlyAuthError(resetError, "We couldn't send the reset email. Please try again."));
       setLoading(false);
       return;
     }

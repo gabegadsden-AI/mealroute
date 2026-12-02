@@ -4,6 +4,7 @@ import "../../auth.css";
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { createClient } from "../../../lib/supabase/client";
+import { friendlyAuthError } from "../../../lib/auth-errors";
 
 export default function LoginPage() {
   const [email, setEmail] = useState("");
@@ -27,7 +28,7 @@ export default function LoginPage() {
       password,
     });
     if (signInError) {
-      setError(signInError.message);
+      setError(friendlyAuthError(signInError, "We couldn't log you in. Please try again."));
       setLoading(false);
       return;
     }

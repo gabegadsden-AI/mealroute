@@ -20,7 +20,7 @@ describe("Web app manifest (PWA installability)", () => {
     expect(m.short_name).toBe("MealRoute");
     expect(m.name).toContain("MealRoute");
     expect(m.theme_color).toBe("#5db04d"); // brand green
-    expect(m.background_color).toBe("#ffffff");
+    expect(m.background_color).toBe("#f9fafb"); // matches the app surface, avoids a white flash on launch
   });
 
   it("provides the icon set stores and launchers require, including maskable", () => {
