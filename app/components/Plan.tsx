@@ -38,6 +38,9 @@ export function Plan({ meals, weekStart, onWeekChange, onSchedule, onRemove, onL
   const unscheduled = meals.filter(meal => !isDateKey(meal.plannedDate) || !normalizeMealSlot(meal.mealSlot));
   const selectedMeals = weekMeals.filter(meal => meal.plannedDate === selectedPlanDate);
   const plannedCalories = weekMeals.reduce((sum, meal) => sum + meal.calories, 0);
+  // One planned "meal" is a date + slot (e.g. Wed lunch), even when it holds
+  // several foods. Counting foods made the summary claim "15 meals" for 6.
+  const plannedMealCount = new Set(weekMeals.map(meal => `${meal.plannedDate}|${meal.mealSlot}`)).size;
   const weekEnd = dates[6];
   const weekLabel = `${dateFromKey(activeWeekStart).toLocaleDateString([], { day: "numeric", month: "short" })}–${dateFromKey(weekEnd).toLocaleDateString([], { day: "numeric", month: "short" })}`;
 
@@ -48,7 +51,7 @@ export function Plan({ meals, weekStart, onWeekChange, onSchedule, onRemove, onL
   }
 
   return <>
-    <section className="plan-summary weekly-plan-summary"><div><p className="eyebrow">WEEKLY MEAL PLAN</p><h2>{weekMeals.length} {weekMeals.length === 1 ? "meal" : "meals"} · {plannedCalories.toLocaleString()} kcal</h2><p>{weekLabel}. Planned calories remain separate from food already eaten.</p></div><span>{unscheduled.length} unscheduled</span></section>
+    <section className="plan-summary weekly-plan-summary"><div><p className="eyebrow">WEEKLY MEAL PLAN</p><h2>{plannedMealCount} {plannedMealCount === 1 ? "meal" : "meals"} · {plannedCalories.toLocaleString()} kcal</h2><p>{weekLabel}. Planned calories remain separate from food already eaten.</p></div><span>{unscheduled.length} unscheduled item{unscheduled.length === 1 ? "" : "s"}</span></section>
 
     <div className="week-navigation"><button type="button" aria-label="Previous week" onClick={() => changeWeek(shiftDateKey(activeWeekStart, -7))}>‹</button><div><strong>{weekLabel}</strong><button type="button" onClick={() => changeWeek(weekStartKey(today))}>This week</button></div><button type="button" aria-label="Next week" onClick={() => changeWeek(shiftDateKey(activeWeekStart, 7))}>›</button></div>
 
@@ -61,7 +64,7 @@ export function Plan({ meals, weekStart, onWeekChange, onSchedule, onRemove, onL
     <section className="weekly-day-plan"><div className="section-heading"><div><p className="eyebrow">SELECTED DAY</p><h2>{dateFromKey(selectedPlanDate).toLocaleDateString([], { weekday: "long", day: "numeric", month: "long" })}</h2></div><span>{selectedMeals.reduce((sum, meal) => sum + meal.calories, 0).toLocaleString()} kcal</span></div>
       {mealSlots.map(slot => {
         const slotMeals = selectedMeals.filter(meal => meal.mealSlot === slot);
-        return <div className="meal-slot" key={slot}><div className="meal-slot-heading"><strong>{mealSlotLabels[slot]}</strong><span>{slotMeals.length ? `${slotMeals.length} ${slotMeals.length === 1 ? "meal" : "meals"}` : "Empty"}</span></div>{slotMeals.length ? slotMeals.map(meal => <PlannedMealCard key={meal.id} meal={meal} defaultDate={selectedPlanDate} onSchedule={onSchedule} onRemove={onRemove} onLog={onLog} highlight={!!focusDate && meal.plannedDate === focusDate} />) : <p>No {mealSlotLabels[slot].toLowerCase()} planned.</p>}</div>;
+        return <div className="meal-slot" key={slot}><div className="meal-slot-heading"><strong>{mealSlotLabels[slot]}</strong><span>{slotMeals.length ? `${slotMeals.length} ${slotMeals.length === 1 ? "item" : "items"}` : "Empty"}</span></div>{slotMeals.length ? slotMeals.map(meal => <PlannedMealCard key={meal.id} meal={meal} defaultDate={selectedPlanDate} onSchedule={onSchedule} onRemove={onRemove} onLog={onLog} highlight={!!focusDate && meal.plannedDate === focusDate} />) : <p>No {mealSlotLabels[slot].toLowerCase()} planned.</p>}</div>;
       })}
     </section>
 

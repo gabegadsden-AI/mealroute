@@ -549,7 +549,8 @@ export default function Home() {
 
     setGeneratedPlan(null);
     setPlanSubView("week");
-    notify(`Plan accepted! ${newPlanned.length} meals added to your weekly plan.`);
+    const mealCount = new Set(newPlanned.map(meal => `${meal.plannedDate}|${meal.mealSlot}`)).size;
+    notify(`Plan accepted! ${mealCount} ${mealCount === 1 ? "meal" : "meals"} added to your weekly plan.`);
   }
 
   function handleRejectPlan() {

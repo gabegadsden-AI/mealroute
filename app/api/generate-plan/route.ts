@@ -76,10 +76,19 @@ type Food = {
   fatPer100g: number;
 };
 
-function pickFoodsForDay(slotFoods: Food[]): Food[] {
-  // Return ALL foods assigned to this slot on every day.
-  // The slot's calorie budget is split evenly across all foods.
-  return slotFoods;
+function pickFoodsForDay(slotFoods: Food[], dayIdx: number): { food: Food; share: number }[] {
+  const count = slotFoods.length;
+  if (count === 0) return [];
+  if (count === 1) return [{ food: slotFoods[0], share: 1 }];
+
+  // Rotate the running order so each day leads with a different food, then
+  // weight the lead food heavier. Every day therefore looks different while
+  // the slot's calorie budget stays exactly the same (shares always sum to 1).
+  const ordered = slotFoods.map((_, i) => slotFoods[(i + dayIdx) % count]);
+  const weights = ordered.map((_, i) => (i === 0 ? 2 : 1));
+  const totalWeight = weights.reduce((sum, weight) => sum + weight, 0);
+
+  return ordered.map((food, i) => ({ food, share: weights[i] / totalWeight }));
 }
 
 
@@ -273,14 +282,13 @@ export async function POST(request: Request) {
         const slotFoods = foodsBySlot[slot];
         if (!slotFoods || slotFoods.length === 0) continue;
 
-        // Pick which foods appear on this day (rotation)
-       const dayFoods = pickFoodsForDay(slotFoods);
-
+        // Pick which foods appear on this day, and in what proportion
+        const dayFoods = pickFoodsForDay(slotFoods, dayIdx);
 
         const slotCalories = Math.round(calorieGoal * SLOT_CALORIE_SHARE[slot]);
-        const caloriesPerFood = slotCalories / dayFoods.length;
 
-        for (const food of dayFoods) {
+        for (const { food, share } of dayFoods) {
+          const caloriesPerFood = slotCalories * share;
           let grams: number;
           if (food.caloriesPer100g > 0) {
             grams = Math.round((caloriesPerFood / food.caloriesPer100g) * 100);

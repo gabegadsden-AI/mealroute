@@ -44,7 +44,9 @@ export type Entitlement = {
 };
 
 function daysBetween(from: Date, to: Date): number {
-  return Math.floor((to.getTime() - from.getTime()) / 86_400_000);
+  // Round up: a trial created seconds ago is still "7 days left", not 6.
+  // Flooring made every brand-new account open on "6 days left".
+  return Math.ceil((to.getTime() - from.getTime()) / 86_400_000);
 }
 
 export function computeEntitlement(

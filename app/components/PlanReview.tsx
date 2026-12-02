@@ -165,6 +165,9 @@ export default function PlanReview({
     return !rejectedMeals.has(key);
   });
 
+  // A "meal" is a date + slot; several foods can share one.
+  const acceptedMealCount = new Set(acceptedMeals.map(meal => `${meal.date}|${meal.slot}`)).size;
+
   const acceptedTotals = new Map<string, { calories: number; protein: number; carbs: number; fat: number }>();
   for (const meal of acceptedMeals) {
     const t = acceptedTotals.get(meal.date) || { calories: 0, protein: 0, carbs: 0, fat: 0 };
@@ -480,7 +483,7 @@ export default function PlanReview({
             boxShadow: "0 6px 20px #5db04d30",
           }}
         >
-          Accept Plan ({acceptedMeals.length} meals)
+          Accept Plan ({acceptedMealCount} {acceptedMealCount === 1 ? "meal" : "meals"})
         </button>
       </div>
     </div>

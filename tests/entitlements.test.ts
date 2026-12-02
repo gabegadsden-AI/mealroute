@@ -104,3 +104,23 @@ describe("computeEntitlement — schema lag (code deployed before migration)", (
     expect(e.isPro).toBe(true);
   });
 });
+
+describe("computeEntitlement — trial countdown rounding", () => {
+  it("a trial created moments ago reads 7 days left, not 6", () => {
+    // trial_ends_at is written at signup; the dashboard renders seconds later.
+    const justSignedUp = new Date(now.getTime() + TRIAL_DAYS * 86_400_000 - 5_000);
+    const e = computeEntitlement(
+      { trial_ends_at: justSignedUp.toISOString(), subscription_status: "trialing", current_period_end: null, is_grandfathered: false },
+      now,
+    );
+    expect(e.trialDaysLeft).toBe(TRIAL_DAYS);
+  });
+
+  it("counts a partial final day as one day left", () => {
+    const e = computeEntitlement(
+      { trial_ends_at: new Date(now.getTime() + 3 * 3_600_000).toISOString(), subscription_status: "trialing", current_period_end: null, is_grandfathered: false },
+      now,
+    );
+    expect(e.trialDaysLeft).toBe(1);
+  });
+});

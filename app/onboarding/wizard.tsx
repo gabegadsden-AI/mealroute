@@ -9,6 +9,7 @@ import {
   type CalculationSex,
   type Goal,
 } from "../../lib/calorie-goal";
+import { suggestedMacroTargets } from "../../lib/macro-targets";
 import type { MealRouteProfile } from "../../lib/profile";
 import { createClient } from "../../lib/supabase/client";
 
@@ -84,7 +85,15 @@ export default function OnboardingWizard({ userId, initialProfile }: { userId: s
   }
 
   function profileValues(nextStep: number, completed = false) {
-    return {
+    const finalCalories = Number(calorieGoal || suggested) || null;
+    const hadMacroGoals =
+      initialProfile?.protein_goal_g !== null &&
+      initialProfile?.protein_goal_g !== undefined &&
+      initialProfile?.carbs_goal_g !== null &&
+      initialProfile?.carbs_goal_g !== undefined &&
+      initialProfile?.fat_goal_g !== null &&
+      initialProfile?.fat_goal_g !== undefined;
+    const values: Record<string, unknown> = {
       user_id: userId,
       name: name.trim() || null,
       weight_kg: normalizedWeight > 0 ? Math.round(normalizedWeight * 10) / 10 : null,
@@ -96,10 +105,22 @@ export default function OnboardingWizard({ userId, initialProfile }: { userId: s
       calculation_sex: sex || null,
       activity_level: activity || null,
       suggested_calorie_goal: suggested || null,
-      calorie_goal: Number(calorieGoal || suggested) || null,
+      calorie_goal: finalCalories,
       onboarding_step: nextStep,
       onboarding_completed: completed,
     };
+
+    // Seed the macro split from the calorie goal so a brand-new account does
+    // not open on a "your profile is incomplete" banner. Never overwrite
+    // targets the user already has.
+    if (completed && finalCalories && !hadMacroGoals) {
+      const macros = suggestedMacroTargets(finalCalories, goal || null);
+      values.protein_goal_g = macros.protein;
+      values.carbs_goal_g = macros.carbs;
+      values.fat_goal_g = macros.fat;
+    }
+
+    return values;
   }
 
   async function continueOnboarding() {
