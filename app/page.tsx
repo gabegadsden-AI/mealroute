@@ -159,10 +159,27 @@ const PENDING_CAPTURE_MAX_AGE_MS = 5 * 60 * 1000;
 
 function markCaptureOpen() {
   try {
-    window.sessionStorage.setItem(PENDING_CAPTURE_KEY, JSON.stringify({ boot: APP_BOOT_ID, at: Date.now() }));
+    window.sessionStorage.setItem(PENDING_CAPTURE_KEY, JSON.stringify({ boot: APP_BOOT_ID, at: Date.now(), left: false }));
   } catch {
     // Private mode / storage disabled — the flow still works without it.
   }
+}
+
+// A cancelled camera never unloads the page; a discarded tab does. Flipping
+// this flag on pagehide is what separates "the photo was lost" from "the user
+// simply backed out", so we never cry wolf.
+if (typeof window !== "undefined") {
+  window.addEventListener("pagehide", () => {
+    try {
+      const raw = window.sessionStorage.getItem(PENDING_CAPTURE_KEY);
+      if (!raw) return;
+      const marker = JSON.parse(raw) as { boot?: string; at?: number; left?: boolean };
+      if (marker?.boot !== APP_BOOT_ID) return;
+      window.sessionStorage.setItem(PENDING_CAPTURE_KEY, JSON.stringify({ ...marker, left: true }));
+    } catch {
+      // ignore
+    }
+  });
 }
 
 function clearCaptureMarker() {
@@ -178,9 +195,11 @@ function readStaleCaptureMarker(): boolean {
     const raw = window.sessionStorage.getItem(PENDING_CAPTURE_KEY);
     if (!raw) return false;
     window.sessionStorage.removeItem(PENDING_CAPTURE_KEY);
-    const marker = JSON.parse(raw) as { boot?: string; at?: number };
-    // Same page load means the user simply cancelled the camera: stay quiet.
+    const marker = JSON.parse(raw) as { boot?: string; at?: number; left?: boolean };
+    // Same page load, or a page that never actually unloaded, means the user
+    // simply cancelled the camera: stay quiet.
     if (!marker?.boot || marker.boot === APP_BOOT_ID) return false;
+    if (!marker.left) return false;
     if (!marker.at || Date.now() - marker.at > PENDING_CAPTURE_MAX_AGE_MS) return false;
     return true;
   } catch {
