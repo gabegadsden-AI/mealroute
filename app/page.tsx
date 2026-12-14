@@ -146,6 +146,47 @@ import {
   type ProfileNotificationsUpdate,
   type WeightSaveResult,
 } from "../lib/app-utils";
+import { preparePhoto, PhotoPrepError, photoErrorMessage } from "../lib/photo-prep";
+
+// ─── Capture-in-flight marker ────────────────────────────────────────
+// Android can unload the page while the camera activity is in front. A
+// reload wipes the pending file, so the photo silently disappears and the
+// scan screen never opens. Recording the intent lets us explain that on
+// return instead of doing nothing.
+const APP_BOOT_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+const PENDING_CAPTURE_KEY = "mealroute.pendingCapture";
+const PENDING_CAPTURE_MAX_AGE_MS = 5 * 60 * 1000;
+
+function markCaptureOpen() {
+  try {
+    window.sessionStorage.setItem(PENDING_CAPTURE_KEY, JSON.stringify({ boot: APP_BOOT_ID, at: Date.now() }));
+  } catch {
+    // Private mode / storage disabled — the flow still works without it.
+  }
+}
+
+function clearCaptureMarker() {
+  try {
+    window.sessionStorage.removeItem(PENDING_CAPTURE_KEY);
+  } catch {
+    // ignore
+  }
+}
+
+function readStaleCaptureMarker(): boolean {
+  try {
+    const raw = window.sessionStorage.getItem(PENDING_CAPTURE_KEY);
+    if (!raw) return false;
+    window.sessionStorage.removeItem(PENDING_CAPTURE_KEY);
+    const marker = JSON.parse(raw) as { boot?: string; at?: number };
+    // Same page load means the user simply cancelled the camera: stay quiet.
+    if (!marker?.boot || marker.boot === APP_BOOT_ID) return false;
+    if (!marker.at || Date.now() - marker.at > PENDING_CAPTURE_MAX_AGE_MS) return false;
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 const navItems: { id: Tab; label: string; icon: string }[] = [
   { id: "today", label: "Today", icon: "⌂" }, { id: "plan", label: "My Plan", icon: "▦" },
@@ -191,6 +232,8 @@ export default function Home() {
   const [analysis, setAnalysis] = useState<FoodAnalysis | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
   const [analysisError, setAnalysisError] = useState("");
+  const [preparingPhoto, setPreparingPhoto] = useState(false);
+  const lastPhotoRef = useRef<File | null>(null);
   const [foodPalette, setFoodPalette] = useState<FoodPreference[]>([]);
   const [planSubView, setPlanSubView] = useState<PlanSubView>("week");
   const [focusPlanDate, setFocusPlanDate] = useState("");
@@ -287,6 +330,20 @@ export default function Home() {
       window.removeEventListener("offline", onOffline);
     };
   }, [dataReady, loadFailed]);
+
+  // If Android unloaded the page while the camera was open, the photo is gone
+  // and nothing would happen on return. Explain it and offer the two ways out.
+  useEffect(() => {
+    if (!dataReady) return;
+    if (!readStaleCaptureMarker()) return;
+    setAnalysis(null);
+    setUploadedData(null);
+    setUploadedPhoto(null);
+    lastPhotoRef.current = null;
+    setPreparingPhoto(false);
+    setAnalysisError("The camera closed before the photo reached MealRoute, so it wasn't saved. Take the photo again, or choose one from your library.");
+    setModal("scan");
+  }, [dataReady]);
 
   useEffect(() => {
     let active = true;
@@ -1270,52 +1327,56 @@ export default function Home() {
     return "";
   }
 
+  function openPhotoCapture() {
+    markCaptureOpen();
+  }
+
   async function usePhoto(file: File | undefined) {
-    if (!file) return;
+    if (!file) {
+      // The camera or picker closed without handing back a file. Say so
+      // instead of leaving the tap with no visible effect.
+      clearCaptureMarker();
+      setAnalysis(null);
+      setUploadedData(null);
+      setUploadedPhoto(null);
+      setAnalysisError("No photo came back from the camera. Take the photo again, or choose one from your library.");
+      setModal("scan");
+      return;
+    }
     if (!isPro) { setUpgradeFeature("photoAnalysis"); return; }
+    clearCaptureMarker();
     trackEvent("photo_scan_start");
+    lastPhotoRef.current = file;
     setAnalysis(null);
     setAnalysisError("");
     setUploadedData(null);
+    setUploadedPhoto(current => {
+      if (current) URL.revokeObjectURL(current);
+      return null;
+    });
+    setPreparingPhoto(true);
     setModal("scan");
-    let sourceUrl = "";
     try {
-      const isHeic = /image\/hei[cf]/i.test(file.type) || /\.hei[cf]$/i.test(file.name);
-      let preparedFile: Blob = file;
-      if (isHeic) {
-        const { heicTo } = await import("heic-to/csp");
-        preparedFile = await heicTo({ blob: file, type: "image/jpeg", quality: 0.86 });
-      }
+      const prepared = await preparePhoto(file);
       setUploadedPhoto(current => {
         if (current) URL.revokeObjectURL(current);
-        return URL.createObjectURL(preparedFile);
+        return prepared.previewUrl;
       });
-      sourceUrl = URL.createObjectURL(preparedFile);
-      const source = await new Promise<HTMLImageElement>((resolve, reject) => {
-        const image = new Image();
-        image.onload = () => resolve(image);
-        image.onerror = () => reject(new Error("This photo could not be decoded. Please choose a JPG, PNG, HEIC or HEIF image."));
-        image.src = sourceUrl;
-      });
-      const maxDimension = 1400;
-      const scale = Math.min(1, maxDimension / Math.max(source.naturalWidth, source.naturalHeight));
-      const width = Math.max(1, Math.round(source.naturalWidth * scale));
-      const height = Math.max(1, Math.round(source.naturalHeight * scale));
-      const canvas = document.createElement("canvas");
-      canvas.width = width;
-      canvas.height = height;
-      const context = canvas.getContext("2d");
-      if (!context) throw new Error("Photo processing is unavailable in this browser.");
-      context.drawImage(source, 0, 0, width, height);
-      const dataUrl = canvas.toDataURL("image/jpeg", 0.78);
-      setUploadedData(dataUrl);
-      void analyzePhoto([], undefined, dataUrl);
+      setUploadedData(prepared.dataUrl);
+      setPreparingPhoto(false);
+      void analyzePhoto([], undefined, prepared.dataUrl);
     } catch (error) {
-      const isHeic = /image\/hei[cf]/i.test(file.type) || /\.hei[cf]$/i.test(file.name);
-      setAnalysisError(error instanceof Error && !isHeic ? error.message : isHeic ? "This iPhone photo could not be converted. Please try Take a photo or upload a screenshot." : "This photo could not be prepared. Please choose another image.");
-    } finally {
-      if (sourceUrl) URL.revokeObjectURL(sourceUrl);
+      setPreparingPhoto(false);
+      const code = error instanceof PhotoPrepError ? error.code : "unknown";
+      setAnalysisError(error instanceof PhotoPrepError ? error.message : photoErrorMessage(code));
+      trackEvent("photo_scan_prepare_failed", { code });
     }
+  }
+
+  function retryPhoto() {
+    const file = lastPhotoRef.current;
+    if (!file) { setModal("log"); return; }
+    void usePhoto(file);
   }
 
   async function analyzePhoto(answers: string[] = [], review?: MealReview, imageData?: string) {
@@ -1543,7 +1604,7 @@ export default function Home() {
                 onOpenGoals={() => setModal("goals")}
               />
 
-              {tab === "today" && <Today meals={meals} selectedDate={selectedDate} onSelectDate={setSelectedDate} consumed={consumed} protein={protein} carbs={carbs} fat={fat} target={target} macroTargets={macroTargets} pct={pct} water={water} waterGoal={waterGoal} onMeal={markMeal} onWater={() => setModal("water")} onLog={() => setModal("log")} onPhoto={usePhoto} onBarcode={() => setModal("barcode")} micros={micros} notificationPrefs={profile?.notification_prefs} onAddIngredient={openAddIngredient} onEditIngredient={(meal: Meal, index: number, grams: number) => updateMealIngredient(meal, selectedDate || localDateKey(), index, grams)} onRemoveIngredient={(meal: Meal, index: number) => removeMealIngredient(meal, selectedDate || localDateKey(), index)} onDeleteMeal={(meal: Meal) => deleteLoggedMeal(meal, selectedDate || localDateKey())} />}
+              {tab === "today" && <Today meals={meals} selectedDate={selectedDate} onSelectDate={setSelectedDate} consumed={consumed} protein={protein} carbs={carbs} fat={fat} target={target} macroTargets={macroTargets} pct={pct} water={water} waterGoal={waterGoal} onMeal={markMeal} onWater={() => setModal("water")} onLog={() => setModal("log")} onPhoto={usePhoto} onPhotoOpen={openPhotoCapture} onBarcode={() => setModal("barcode")} micros={micros} notificationPrefs={profile?.notification_prefs} onAddIngredient={openAddIngredient} onEditIngredient={(meal: Meal, index: number, grams: number) => updateMealIngredient(meal, selectedDate || localDateKey(), index, grams)} onRemoveIngredient={(meal: Meal, index: number) => removeMealIngredient(meal, selectedDate || localDateKey(), index)} onDeleteMeal={(meal: Meal) => deleteLoggedMeal(meal, selectedDate || localDateKey())} />}
               {tab === "plan" && (
                 <>
                   <div className="plan-sub-nav" style={{ display: "flex", gap: "6px", marginBottom: "16px" }}>
@@ -1699,7 +1760,7 @@ export default function Home() {
         <button className="primary full" disabled={importingLegacy} onClick={importLegacyData}>{importingLegacy ? "Importing securely…" : "Import to my account"}</button>
         <button className="text-button" disabled={importingLegacy} onClick={skipLegacyImport}>Keep this account separate</button>
       </section></div>}
-      {modal && <Modal type={modal} close={() => setModal(null)} addWater={addWater} setWaterTotal={saveWaterTotal} saveWaterGoal={saveWaterGoal} water={water} waterGoal={waterGoal} waterDate={selectedDate || localDateKey()} next={setModal} notify={notify} onManualSearch={(mode: "search" | "saved" | "custom") => openManualFood(mode)} onPhoto={usePhoto} uploadedPhoto={uploadedPhoto} uploadedData={uploadedData} analysis={analysis} analyzing={analyzing} analysisError={analysisError} onAnalyze={analyzePhoto} onAddAnalysis={addAnalyzedMeal} profile={profile} target={target} macroTargets={macroTargets} onLogout={logout} loggingOut={loggingOut} savedProducts={savedProducts} onSaveProducts={(products: SavedPackagedProduct[]) => { setSavedProducts(products); void saveProductState(products); }} onSaveProfileGoals={saveProfileGoals} onSaveProfileMacros={saveProfileMacros} onSaveProfileDietary={saveProfileDietary} onSaveProfileNotifications={saveProfileNotifications} weightLogs={weightLogs} onSaveWeight={saveWeightEntry} onDeleteWeight={deleteWeightEntry} manualStartMode={manualStartMode} manualInitialFood={manualInitialFood} recentFoods={recentFoods} onAddManualFood={addManualFood} previousMeals={previousMeals} onLogPrevious={logPreviousMeal} editingMealName={editingMealContext?.meal.name} onAddIngredientToMeal={addIngredientToMeal} todaysMeals={meals} onAddToExistingMeal={addManualFoodToExistingMeal} backfillNotice={backfillNotice} />}
+      {modal && <Modal type={modal} close={() => setModal(null)} addWater={addWater} setWaterTotal={saveWaterTotal} saveWaterGoal={saveWaterGoal} water={water} waterGoal={waterGoal} waterDate={selectedDate || localDateKey()} next={setModal} notify={notify} onManualSearch={(mode: "search" | "saved" | "custom") => openManualFood(mode)} onPhoto={usePhoto} onPhotoOpen={openPhotoCapture} onRetryPhoto={retryPhoto} canRetryPhoto={Boolean(lastPhotoRef.current)} preparingPhoto={preparingPhoto} uploadedPhoto={uploadedPhoto} uploadedData={uploadedData} analysis={analysis} analyzing={analyzing} analysisError={analysisError} onAnalyze={analyzePhoto} onAddAnalysis={addAnalyzedMeal} profile={profile} target={target} macroTargets={macroTargets} onLogout={logout} loggingOut={loggingOut} savedProducts={savedProducts} onSaveProducts={(products: SavedPackagedProduct[]) => { setSavedProducts(products); void saveProductState(products); }} onSaveProfileGoals={saveProfileGoals} onSaveProfileMacros={saveProfileMacros} onSaveProfileDietary={saveProfileDietary} onSaveProfileNotifications={saveProfileNotifications} weightLogs={weightLogs} onSaveWeight={saveWeightEntry} onDeleteWeight={deleteWeightEntry} manualStartMode={manualStartMode} manualInitialFood={manualInitialFood} recentFoods={recentFoods} onAddManualFood={addManualFood} previousMeals={previousMeals} onLogPrevious={logPreviousMeal} editingMealName={editingMealContext?.meal.name} onAddIngredientToMeal={addIngredientToMeal} todaysMeals={meals} onAddToExistingMeal={addManualFoodToExistingMeal} backfillNotice={backfillNotice} />}
       <LegalFooter />
     </main>
   );
