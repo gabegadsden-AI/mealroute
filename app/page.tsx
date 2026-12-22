@@ -81,6 +81,7 @@ import {
   sanitizeSlots,
   dedupePlanMeals,
   dedupeWeeklyMeals,
+  eatenSlotKeys,
   type MealSlot,
 } from "../lib/weekly-plan";
 import {
@@ -613,7 +614,14 @@ export default function Home() {
     try {
     trackEvent("plan_accept", { meals: acceptedMeals?.length || 0 });
     // One row per food per day + slot, even if the plan arrives with repeats.
-    const mealsToSave = dedupePlanMeals(acceptedMeals || generatedPlan.meals);
+    const incomingMeals = dedupePlanMeals(acceptedMeals || generatedPlan.meals);
+    // A meal the user has already logged as eaten stays eaten: accepting a plan
+    // must not put breakfast, lunch or a snack back into a slot they finished.
+    const eatenKeys = eatenSlotKeys(mealHistory);
+    const slotKeyFor = (date?: string, slot?: string) =>
+      `${date || ""}|${slot ? mealSlotLabels[slot as MealSlot].toLowerCase() : ""}`;
+    const mealsToSave = incomingMeals.filter(meal => !eatenKeys.has(slotKeyFor(meal.date, meal.slot)));
+    const skippedEatenSlots = incomingMeals.length - mealsToSave.length;
     const baseId = Date.now();
     const newPlanned: Meal[] = mealsToSave.map((meal: PlanMeal, idx: number) => ({
       id: baseId * 1000 + idx,
@@ -634,7 +642,10 @@ export default function Home() {
     // slots it covers, so regenerating actually applies the new portions
     // instead of keeping the older, lower-calorie rows.
     const incomingSlots = new Set(newPlanned.map(meal => `${meal.plannedDate}|${meal.mealSlot}`));
-    const untouchedPlan = plannedMeals.filter(meal => !incomingSlots.has(`${meal.plannedDate}|${meal.mealSlot}`));
+    const untouchedPlan = plannedMeals.filter(meal => {
+      if (eatenKeys.has(slotKeyFor(meal.plannedDate, meal.mealSlot))) return false;
+      return !incomingSlots.has(`${meal.plannedDate}|${meal.mealSlot}`);
+    });
     const mergedPlan = dedupeWeeklyMeals([...untouchedPlan, ...newPlanned]);
     setPlannedMeals(mergedPlan);
     const saved = await saveMealState(mealHistory, mergedPlan, "AI plan accepted and saved to your weekly plan");
@@ -643,7 +654,8 @@ export default function Home() {
     setGeneratedPlan(null);
     setPlanSubView("week");
     const mealCount = new Set(newPlanned.map(meal => `${meal.plannedDate}|${meal.mealSlot}`)).size;
-    notify(`Plan accepted! ${mealCount} ${mealCount === 1 ? "meal" : "meals"} added to your weekly plan.`);
+    const skippedNote = skippedEatenSlots > 0 ? " Meals you already logged today were left alone." : "";
+    notify(`Plan accepted! ${mealCount} ${mealCount === 1 ? "meal" : "meals"} added to your weekly plan.${skippedNote}`);
     } finally {
       acceptingPlanRef.current = false;
     }

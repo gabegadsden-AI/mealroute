@@ -189,3 +189,24 @@ export function allocateSlotGrams(
 
   return grams.map(g => Math.min(maxGrams, Math.max(minGrams, Math.round(g / 5) * 5)));
 }
+
+/**
+ * Keys for every meal slot that already has something logged as eaten, as
+ * "date|slotlabel" (e.g. "2026-12-22|breakfast"). A plan must never put a
+ * meal back into a slot the user has already eaten that day, which is how
+ * breakfast, lunch and snack reappeared after being logged.
+ */
+export function eatenSlotKeys(
+  history: Record<string, { type?: string; eaten?: boolean }[]> | null | undefined,
+): Set<string> {
+  const keys = new Set<string>();
+  Object.entries(history || {}).forEach(([date, meals]) => {
+    (meals || []).forEach(meal => {
+      if (!meal || !meal.eaten) return;
+      const label = String(meal.type || "").trim().toLowerCase();
+      if (!label) return;
+      keys.add(`${date}|${label}`);
+    });
+  });
+  return keys;
+}
