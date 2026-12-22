@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dedupePlanMeals, dedupeWeeklyMeals, sanitizeSlots } from "../lib/weekly-plan";
+import { dedupePlanMeals, dedupeWeeklyMeals, mealsForWeek, sanitizeSlots } from "../lib/weekly-plan";
 
 // Regression: accepting a 5-day plan listed the same food twice in
 // breakfast, lunch, dinner and snack. Root cause was a palette row whose
@@ -91,5 +91,50 @@ describe("dedupeWeeklyMeals", () => {
 
   it("keeps the same food on another day", () => {
     expect(dedupeWeeklyMeals([saved, { ...saved, plannedDate: "2026-12-23" }])).toHaveLength(2);
+  });
+});
+
+describe("mealsForWeek de-duplication", () => {
+  const start = "2026-12-21";
+  const base = { plannedDate: "2026-12-22", mealSlot: "breakfast" as const, type: "Planned meal", calories: 300 };
+
+  it("lists a food once per day and slot even when the saved plan holds two rows", () => {
+    const week = mealsForWeek(
+      [
+        { ...base, id: 1, name: "Rolled oats" },
+        { ...base, id: 2, name: "Rolled oats" },
+        { ...base, id: 3, name: "Greek yoghurt" },
+      ],
+      start,
+    );
+    expect(week.map(meal => meal.name)).toEqual(["Rolled oats", "Greek yoghurt"]);
+  });
+
+  it("keeps the same food in different slots and different days", () => {
+    const week = mealsForWeek(
+      [
+        { ...base, id: 1, name: "Chicken" },
+        { ...base, id: 2, name: "Chicken", mealSlot: "dinner" as const },
+        { ...base, id: 3, name: "Chicken", plannedDate: "2026-12-23" },
+      ],
+      start,
+    );
+    expect(week).toHaveLength(3);
+  });
+
+  it("treats names case-insensitively and ignores surrounding spaces", () => {
+    const week = mealsForWeek(
+      [
+        { ...base, id: 1, name: "Brown Rice" },
+        { ...base, id: 2, name: "  brown rice " },
+      ],
+      start,
+    );
+    expect(week).toHaveLength(1);
+  });
+
+  it("still drops meals outside the requested week", () => {
+    const week = mealsForWeek([{ ...base, id: 1, name: "Oats", plannedDate: "2026-12-30" }], start);
+    expect(week).toHaveLength(0);
   });
 });

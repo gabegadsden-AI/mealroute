@@ -54,9 +54,13 @@ export function weekDateKeys(startKey: string) {
   return Array.from({ length: 7 }, (_, index) => shiftDateKey(startKey, index));
 }
 
-export function mealsForWeek<T extends WeeklyPlannedMeal>(meals: T[], startKey: string) {
+export function mealsForWeek<T extends WeeklyPlannedMeal & { name?: string }>(meals: T[], startKey: string) {
   const dates = new Set(weekDateKeys(startKey));
-  return meals.filter(meal => meal.plannedDate && dates.has(meal.plannedDate));
+  const inWeek = meals.filter(meal => meal.plannedDate && dates.has(meal.plannedDate));
+  // Plans saved before the duplicate-food fix can still hold two rows for the
+  // same food in one slot. Always present them once so the week view, the day
+  // totals and the grocery list agree.
+  return dedupeWeeklyMeals(inWeek);
 }
 
 // ─── Plan de-duplication ──────────────────────────────────────────────

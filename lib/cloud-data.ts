@@ -107,11 +107,28 @@ function normalizeMealIngredients(raw: unknown): CloudMealIngredient[] {
     .filter(item => item.name && item.amountGrams > 0 && item.amountGrams <= 5000);
 }
 
+/** Keep one planned meal per day + slot + food, preserving the first row. */
+function dedupePlanned(meals: CloudMeal[]): CloudMeal[] {
+  const seen = new Set<string>();
+  const out: CloudMeal[] = [];
+  for (const meal of meals) {
+    const key = [
+      String(meal.plannedDate || ""),
+      String(meal.mealSlot || ""),
+      String(meal.name || "").trim().toLowerCase(),
+    ].join("|");
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push(meal);
+  }
+  return out;
+}
+
 export async function loadCloudState(supabase: SupabaseClient, userId: string) {
   const [mealsResult, productsResult] = await Promise.all([
     supabase
       .from("meal_entries")
-      .select("client_id,entry_kind,meal_date,meal_slot,meal_type,name,calories,protein,carbs,fat,meal_time,eaten,locked,color,ingredients")
+      .select("client_key,client_id,entry_kind,meal_date,meal_slot,meal_type,name,calories,protein,carbs,fat,meal_time,eaten,locked,color,ingredients")
       .eq("user_id", userId)
       .order("created_at", { ascending: true }),
     supabase
@@ -125,7 +142,7 @@ export async function loadCloudState(supabase: SupabaseClient, userId: string) {
   if (productsResult.error) throw productsResult.error;
 
   const days: CloudMealHistory = {};
-  const planned: CloudMeal[] = [];
+  const plannedRows: CloudMeal[] = [];
 
   (mealsResult.data || []).forEach(row => {
     const dateKey = toDateKey(row.meal_date);
@@ -146,12 +163,36 @@ export async function loadCloudState(supabase: SupabaseClient, userId: string) {
       mealSlot: row.entry_kind === "planned" ? normalizeMealSlot(row.meal_slot) : undefined,
     };
     if (row.entry_kind === "planned") {
-      planned.push(meal);
+      plannedRows.push(meal);
       return;
     }
     if (!dateKey) return; // skip rows with unparseable dates
     days[dateKey] = [...(days[dateKey] || []), meal];
   });
+
+  // A plan saved before the duplicate-food fix can hold two rows for the same
+  // food in the same slot. Show it once, and delete the extra rows so the
+  // duplicate never comes back on the next launch or on another device.
+  const planned = dedupePlanned(plannedRows);
+  if (planned.length < plannedRows.length) {
+    const keepKeys = new Set(planned.map(meal => `planned:${meal.id}`));
+    const staleKeys = (mealsResult.data || [])
+      .filter(row => row.entry_kind === "planned")
+      .map(row => String(row.client_key || ""))
+      .filter(key => key && !keepKeys.has(key));
+    if (staleKeys.length) {
+      try {
+        await supabase
+          .from("meal_entries")
+          .delete()
+          .eq("user_id", userId)
+          .eq("entry_kind", "planned")
+          .in("client_key", staleKeys);
+      } catch {
+        // Display stays correct even when the cleanup write fails.
+      }
+    }
+  }
 
   const savedProducts: CloudSavedProduct[] = (productsResult.data || []).map(row => ({
     id: String(row.product_key),
