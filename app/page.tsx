@@ -78,6 +78,9 @@ import {
   shiftDateKey,
   weekDateKeys,
   weekStartKey,
+  sanitizeSlots,
+  dedupePlanMeals,
+  dedupeWeeklyMeals,
   type MealSlot,
 } from "../lib/weekly-plan";
 import {
@@ -223,6 +226,7 @@ export default function Home() {
   const [dataReady, setDataReady] = useState(false);
   const [loadFailed, setLoadFailed] = useState(false);
   const dataReadyRef = useRef(false);
+  const acceptingPlanRef = useRef(false);
   useEffect(() => {
     dataReadyRef.current = dataReady;
   }, [dataReady]);
@@ -567,9 +571,12 @@ export default function Home() {
     const supabase = createClient();
     const { data: userData } = await supabase.auth.getUser();
     if (!userData.user) return;
-    await updateFoodPreferenceSlots(supabase, userData.user.id, id, slots);
+    // Never store a repeated or unknown slot name — that is what used to make
+    // a food appear twice in the same meal of a generated plan.
+    const clean = sanitizeSlots(slots);
+    await updateFoodPreferenceSlots(supabase, userData.user.id, id, clean);
     setFoodPalette(prev => prev.map(item =>
-      item.id === id ? { ...item, preferredSlots: slots } : item
+      item.id === id ? { ...item, preferredSlots: clean } : item
     ));
     notify("Meal assignment saved");
   }
@@ -599,9 +606,14 @@ export default function Home() {
   }
 
   async function handleAcceptPlan(acceptedMeals?: PlanMeal[]) {
-    trackEvent("plan_accept", { meals: acceptedMeals?.length || 0 });
+    // Guard against a double tap: two runs would save the whole plan twice.
+    if (acceptingPlanRef.current) return;
     if (!generatedPlan) return;
-    const mealsToSave = acceptedMeals || generatedPlan.meals;
+    acceptingPlanRef.current = true;
+    try {
+    trackEvent("plan_accept", { meals: acceptedMeals?.length || 0 });
+    // One row per food per day + slot, even if the plan arrives with repeats.
+    const mealsToSave = dedupePlanMeals(acceptedMeals || generatedPlan.meals);
     const baseId = Date.now();
     const newPlanned: Meal[] = mealsToSave.map((meal: PlanMeal, idx: number) => ({
       id: baseId * 1000 + idx,
@@ -618,7 +630,7 @@ export default function Home() {
       mealSlot: meal.slot as MealSlot,
     }));
 
-    const mergedPlan = mergeMealLists(plannedMeals, newPlanned);
+    const mergedPlan = dedupeWeeklyMeals(mergeMealLists(plannedMeals, newPlanned));
     setPlannedMeals(mergedPlan);
     const saved = await saveMealState(mealHistory, mergedPlan, "AI plan accepted and saved to your weekly plan");
     if (saved) await refreshGroceryForPlan(mergedPlan);
@@ -627,6 +639,9 @@ export default function Home() {
     setPlanSubView("week");
     const mealCount = new Set(newPlanned.map(meal => `${meal.plannedDate}|${meal.mealSlot}`)).size;
     notify(`Plan accepted! ${mealCount} ${mealCount === 1 ? "meal" : "meals"} added to your weekly plan.`);
+    } finally {
+      acceptingPlanRef.current = false;
+    }
   }
 
   function handleRejectPlan() {

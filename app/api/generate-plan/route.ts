@@ -1,5 +1,6 @@
 import { createClient } from "../../../lib/supabase/server";
 import { computeEntitlement, SCHEMA_LAG_STATUS } from "../../../lib/entitlements";
+import { sanitizeSlots, dedupePlanMeals } from "../../../lib/weekly-plan";
 
 type GeneratePlanRequest = {
   days?: number;
@@ -236,14 +237,13 @@ export async function POST(request: Request) {
       };
 
       const rawSlots = food.preferred_slots;
-      let slots: string[];
-      if (rawSlots === null || rawSlots === undefined) {
-        slots = ["breakfast", "lunch", "dinner", "snack"];
-      } else if (Array.isArray(rawSlots)) {
-        slots = rawSlots;
-      } else {
-        slots = [];
-      }
+      // A food with no slot list belongs to every meal. Anything else is
+      // sanitised: unknown slot names are dropped and repeated names collapse
+      // to one, so a palette row like ["snack","snack"] can no longer put the
+      // same food in the same meal twice.
+      const slots: string[] = rawSlots === null || rawSlots === undefined
+        ? ["breakfast", "lunch", "dinner", "snack"]
+        : sanitizeSlots(rawSlots);
 
       if (slots.length === 0) {
         unassignedFoodNames.push(foodObj.name);
@@ -251,9 +251,11 @@ export async function POST(request: Request) {
       }
 
       for (const slot of slots) {
-        if (foodsBySlot[slot]) {
-          foodsBySlot[slot].push(foodObj);
-        }
+        if (!foodsBySlot[slot]) continue;
+        // Guard against the same food name appearing twice in one slot
+        // (duplicate palette rows from older builds).
+        const already = foodsBySlot[slot].some(existing => existing.name.trim().toLowerCase() === foodObj.name.trim().toLowerCase());
+        if (!already) foodsBySlot[slot].push(foodObj);
       }
     }
 
@@ -320,9 +322,13 @@ export async function POST(request: Request) {
       }
     }
 
+    // Final safety net: one row per food per day + slot, so a meal can never
+    // list the same food twice and inflate the day's calories.
+    const planMeals = dedupePlanMeals(allMeals);
+
     // Calculate daily totals
     const dailyTotalsMap = new Map<string, { calories: number; protein: number; carbs: number; fat: number }>();
-    for (const meal of allMeals) {
+    for (const meal of planMeals) {
       const existing = dailyTotalsMap.get(meal.date) || { calories: 0, protein: 0, carbs: 0, fat: 0 };
       existing.calories += meal.calories;
       existing.protein = round1(existing.protein + meal.protein);
@@ -339,7 +345,7 @@ export async function POST(request: Request) {
       fat: round1(totals.fat),
     }));
 
-    const result: GeneratedPlan & { warnings?: string[] } = { meals: allMeals, dailyTotals };
+    const result: GeneratedPlan & { warnings?: string[] } = { meals: planMeals, dailyTotals };
 
     const warnings: string[] = [];
     if (usedDefault) {
