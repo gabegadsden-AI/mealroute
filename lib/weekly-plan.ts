@@ -224,3 +224,32 @@ export function dropEatenSlots<T extends { plannedDate?: string; mealSlot?: stri
   return planned.filter(meal =>
     !eaten.has(`${meal.plannedDate || ""}|${String(meal.mealSlot || "").trim().toLowerCase()}`));
 }
+
+/**
+ * Collapse a day's log when the same planned meal was logged more than once.
+ * Meals logged from a plan carry their slot label as the type ("Breakfast"),
+ * and a plan only ever holds one row per food per slot, so two of those with
+ * the same name on the same day are a double log, not a second helping. The
+ * newest one is kept because it carries the current plan's portions.
+ */
+export function dedupeLoggedMeals<
+  T extends { type?: string; name?: string; calories?: number; time?: string },
+>(history: Record<string, T[]> | null | undefined): Record<string, T[]> {
+  const slotLabels = new Set(["breakfast", "lunch", "dinner", "snack"]);
+  const result: Record<string, T[]> = {};
+  Object.entries(history || {}).forEach(([date, meals]) => {
+    const seen = new Map<string, number>();
+    (meals || []).forEach((meal, index) => {
+      const label = String(meal?.type || "").trim().toLowerCase();
+      if (!slotLabels.has(label)) return;
+      seen.set(`${label}|${String(meal.name || "").trim().toLowerCase()}`, index);
+    });
+    result[date] = (meals || []).filter((meal, index) => {
+      const label = String(meal?.type || "").trim().toLowerCase();
+      if (!slotLabels.has(label)) return true;
+      const key = `${label}|${String(meal.name || "").trim().toLowerCase()}`;
+      return seen.get(key) === index;
+    });
+  });
+  return result;
+}

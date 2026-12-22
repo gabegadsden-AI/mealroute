@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dedupePlanMeals, dedupeWeeklyMeals, dropEatenSlots, eatenSlotKeys, mealsForWeek, sanitizeSlots } from "../lib/weekly-plan";
+import { dedupeLoggedMeals, dedupePlanMeals, dedupeWeeklyMeals, dropEatenSlots, eatenSlotKeys, mealsForWeek, sanitizeSlots } from "../lib/weekly-plan";
 
 // Regression: accepting a 5-day plan listed the same food twice in
 // breakfast, lunch, dinner and snack. Root cause was a palette row whose
@@ -236,5 +236,49 @@ describe("dropEatenSlots", () => {
   it("keeps planned meals that have no date or slot", () => {
     const loose = [{ plannedDate: undefined, mealSlot: undefined, name: "Soup" }];
     expect(dropEatenSlots(loose, history)).toHaveLength(1);
+  });
+});
+
+describe("dedupeLoggedMeals", () => {
+  const day = (type: string, name: string, calories: number) => ({ type, name, calories });
+
+  it("keeps one entry when the same planned meal was logged twice", () => {
+    const history = { "2026-12-22": [
+      day("Breakfast", "Oatmeal", 113),
+      day("Breakfast", "Egg whites", 43),
+      day("Breakfast", "Oatmeal", 185),
+    ] };
+    const out = dedupeLoggedMeals(history)["2026-12-22"];
+    expect(out.map(m => m.name)).toEqual(["Egg whites", "Oatmeal"]);
+  });
+
+  it("keeps the newest copy, which carries the current plan's portion", () => {
+    const history = { "2026-12-22": [day("Lunch", "Tuna wrap", 99), day("Lunch", "Tuna wrap", 430)] };
+    expect(dedupeLoggedMeals(history)["2026-12-22"]).toEqual([day("Lunch", "Tuna wrap", 430)]);
+  });
+
+  it("leaves manually logged and recipe meals alone", () => {
+    const history = { "2026-12-22": [
+      day("Logged meal", "Coffee", 5),
+      day("Logged meal", "Coffee", 5),
+      day("Recipe", "Chilli", 600),
+      day("Recipe", "Chilli", 600),
+    ] };
+    expect(dedupeLoggedMeals(history)["2026-12-22"]).toHaveLength(4);
+  });
+
+  it("keeps the same food in different slots and on different days", () => {
+    const history = {
+      "2026-12-22": [day("Breakfast", "Banana", 100), day("Snack", "Banana", 100)],
+      "2026-12-23": [day("Breakfast", "Banana", 100)],
+    };
+    const out = dedupeLoggedMeals(history);
+    expect(out["2026-12-22"]).toHaveLength(2);
+    expect(out["2026-12-23"]).toHaveLength(1);
+  });
+
+  it("handles a missing history", () => {
+    expect(dedupeLoggedMeals(null)).toEqual({});
+    expect(dedupeLoggedMeals({ "2026-12-22": [] })["2026-12-22"]).toEqual([]);
   });
 });

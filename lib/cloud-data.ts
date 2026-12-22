@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { dropEatenSlots, isDateKey, normalizeMealSlot, type MealSlot } from "./weekly-plan";
+import { dedupeLoggedMeals, dropEatenSlots, isDateKey, normalizeMealSlot, type MealSlot } from "./weekly-plan";
 
 export type CloudMeal = {
   id: number;
@@ -180,11 +180,20 @@ export async function loadCloudState(supabase: SupabaseClient, userId: string) {
   // on every device without the user removing each item by hand.
   const openPlannedRows = dropEatenSlots(plannedRows, days);
 
+  // The same planned meal can be logged twice (a double tap, or logging it
+  // again after a plan re-added it). Show one, and delete the extras.
+  const loggedDays = dedupeLoggedMeals(days);
+  const droppedLogKeys = new Set<string>();
+  Object.entries(days).forEach(([date, meals]) => {
+    const kept = new Set(loggedDays[date] || []);
+    meals.forEach(meal => { if (!kept.has(meal)) droppedLogKeys.add(`daily:${date}:${meal.id}`); });
+  });
+
   // A plan saved before the duplicate-food fix can hold two rows for the same
   // food in the same slot. Show it once, and delete the extra rows so the
   // duplicate never comes back on the next launch or on another device.
   const planned = dedupePlanned(openPlannedRows);
-  if (planned.length < plannedRows.length) {
+  if (planned.length < plannedRows.length || droppedLogKeys.size) {
     const keepKeys = new Set(planned.map(meal => `planned:${meal.id}`));
     const staleKeys = (mealsResult.data || [])
       .filter(row => row.entry_kind === "planned")
@@ -198,6 +207,18 @@ export async function loadCloudState(supabase: SupabaseClient, userId: string) {
           .eq("user_id", userId)
           .eq("entry_kind", "planned")
           .in("client_key", staleKeys);
+      } catch {
+        // Display stays correct even when the cleanup write fails.
+      }
+    }
+    if (droppedLogKeys.size) {
+      try {
+        await supabase
+          .from("meal_entries")
+          .delete()
+          .eq("user_id", userId)
+          .eq("entry_kind", "daily")
+          .in("client_key", [...droppedLogKeys]);
       } catch {
         // Display stays correct even when the cleanup write fails.
       }
@@ -216,7 +237,7 @@ export async function loadCloudState(supabase: SupabaseClient, userId: string) {
     updatedAt: new Date(row.updated_at).getTime(),
   }));
 
-  return { days, planned, savedProducts };
+  return { days: loggedDays, planned, savedProducts };
 }
 
 export async function syncCloudMeals(

@@ -80,6 +80,7 @@ import {
   weekStartKey,
   sanitizeSlots,
   dedupePlanMeals,
+  dedupeLoggedMeals,
   dedupeWeeklyMeals,
   dropEatenSlots,
   eatenSlotKeys,
@@ -250,6 +251,15 @@ export default function Home() {
     setPlannedMeals(visiblePlannedMeals);
     void saveMealState(mealHistory, visiblePlannedMeals, "");
   }, [visiblePlannedMeals, plannedMeals.length, mealHistory]);
+
+  useEffect(() => {
+    const clean = dedupeLoggedMeals(mealHistory);
+    const before = Object.values(mealHistory).reduce((total, meals) => total + meals.length, 0);
+    const after = Object.values(clean).reduce((total, meals) => total + meals.length, 0);
+    if (after === before) return;
+    setMealHistory(clean);
+    void saveMealState(clean, plannedMeals, "");
+  }, [mealHistory, plannedMeals]);
 
   useEffect(() => {
     const recheck = () => { if (!document.hidden) setResumeTick(tick => tick + 1); };
@@ -501,7 +511,7 @@ export default function Home() {
         const cachedProducts = normalizeSavedProducts(readStorageJson(productsCacheKey, []));
         const cachedDays = cachedHistory?.days || { [today]: [] };
         if (!cachedDays[today]) cachedDays[today] = [];
-        setMealHistory(cachedDays);
+        setMealHistory(dedupeLoggedMeals(cachedDays));
         // The cached copy can hold meals that were since logged, so heal it too.
         setPlannedMeals(dropEatenSlots(cachedHistory?.planned || [], cachedDays));
         setSavedProducts(cachedProducts);

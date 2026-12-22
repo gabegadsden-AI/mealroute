@@ -7,6 +7,13 @@ import { type Micronutrients, MICRONUTRIENT_LABELS, MICRONUTRIENT_UNITS, MICRONU
 
 const TOP_MICROS: (keyof Micronutrients)[] = ["calcium", "iron", "vitaminC", "vitaminD", "potassium", "sodium"];
 
+/** Grams and calories are floats from the food data, so trim the noise. */
+function grams(value: number): string {
+  if (!Number.isFinite(value)) return "0";
+  const rounded = Math.round(value * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
+
 export function Today({ meals, selectedDate, onSelectDate, consumed, protein, carbs, fat, target, macroTargets, pct, water, waterGoal, onMeal, onWater, onLog, onPhoto, onPhotoOpen, onBarcode, micros, notificationPrefs, onAddIngredient, onEditIngredient, onRemoveIngredient, onDeleteMeal }: any) {
   const [today, setToday] = useState<Date | null>(null);
   useEffect(() => setToday(new Date()), []);
@@ -146,7 +153,7 @@ function MicronutrientGrid({ micros }: { micros: Micronutrients }) {
 }
 
 export function MacroGoal({ kind, label, value, goal }: { kind: string; label: string; value: number; goal: number }) {
-  return <div className={`macro-goal ${kind}`}><span>{label}</span><i><b style={{ width: `${goal > 0 ? Math.min(100, Math.round(value / goal * 100)) : 0}%` }} /></i><strong>{value}<small> / {goal}g</small></strong></div>;
+  return <div className={`macro-goal ${kind}`}><span>{label}</span><i><b style={{ width: `${goal > 0 ? Math.min(100, Math.round(value / goal * 100)) : 0}%` }} /></i><strong>{grams(value)}<small> / {goal}g</small></strong></div>;
 }
 
 export function MealCard({ meal, onMeal, onAddIngredient, onEditIngredient, onRemoveIngredient, onDeleteMeal }: {
@@ -177,14 +184,14 @@ export function MealCard({ meal, onMeal, onAddIngredient, onEditIngredient, onRe
   return <article className={`meal-card ${meal.eaten ? "done" : ""} ${open ? "expanded" : ""}`}>
     <div className="meal-card-main" role="button" tabIndex={0} aria-expanded={open} aria-label={`View nutrition details for ${meal.name}`} onClick={() => setOpen(current => !current)} onKeyDown={event => { if (event.key === "Enter" || event.key === " ") { event.preventDefault(); setOpen(current => !current); } }}>
       <div className={`meal-image ${meal.color}`}><span>{foodEmoji(meal.name, meal.type)}</span></div>
-      <div className="meal-info"><div><span>{meal.type} · {meal.time}</span>{meal.locked && <em>Locked</em>}</div><h3>{meal.name}</h3><p>{meal.calories} kcal <b>·</b> {meal.protein}g protein <b className={`meal-chevron ${open ? "up" : ""}`}>▾</b></p></div>
+      <div className="meal-info"><div><span>{meal.type} · {meal.time}</span>{meal.locked && <em>Locked</em>}</div><h3>{meal.name}</h3><p>{meal.calories} kcal <b>·</b> {grams(meal.protein)}g protein <b className={`meal-chevron ${open ? "up" : ""}`}>▾</b></p></div>
     </div>
     {open && <div className="meal-detail">
       <div className="meal-macro-grid">
         <div><span>Calories</span><strong>{meal.calories.toLocaleString()} <small>kcal</small></strong></div>
-        <div><span>Protein</span><strong>{meal.protein}g</strong></div>
-        <div><span>Carbs</span><strong>{meal.carbs}g</strong></div>
-        <div><span>Fat</span><strong>{meal.fat}g</strong></div>
+        <div><span>Protein</span><strong>{grams(meal.protein)}g</strong></div>
+        <div><span>Carbs</span><strong>{grams(meal.carbs)}g</strong></div>
+        <div><span>Fat</span><strong>{grams(meal.fat)}g</strong></div>
         <div><span>Fibre</span><strong>{fibre}</strong></div>
       </div>
       {meal.ingredients && meal.ingredients.length > 0 && <div className="meal-detail-ingredients">
@@ -260,7 +267,7 @@ export function PlannedMealCard({ meal, defaultDate, onSchedule, onRemove, onLog
   }
 
   return <article className={`weekly-plan-meal${highlight ? " just-added" : ""}`}>
-    <div className="weekly-plan-meal-head"><div className={`meal-image ${meal.color}`}><span>{foodEmoji(meal.name, meal.mealSlot)}</span></div><div><span>{meal.mealSlot ? mealSlotLabels[meal.mealSlot] : "Unscheduled"}</span><h3>{meal.name}</h3><p>{meal.calories} kcal · {meal.protein}g protein</p></div></div>
+    <div className="weekly-plan-meal-head"><div className={`meal-image ${meal.color}`}><span>{foodEmoji(meal.name, meal.mealSlot)}</span></div><div><span>{meal.mealSlot ? mealSlotLabels[meal.mealSlot] : "Unscheduled"}</span><h3>{meal.name}</h3><p>{meal.calories} kcal · {grams(meal.protein)}g protein</p></div></div>
     {editing && <div className="plan-schedule-editor">
       <label><span>Date</span><input type="date" value={date} onChange={event => setDate(event.target.value)} /></label>
       <label><span>Meal</span><select value={slot} onChange={event => setSlot(event.target.value as MealSlot)}>{mealSlots.map(value => <option key={value} value={value}>{mealSlotLabels[value]}</option>)}</select></label>
