@@ -228,6 +228,7 @@ export default function Home() {
   const [loadFailed, setLoadFailed] = useState(false);
   const dataReadyRef = useRef(false);
   const acceptingPlanRef = useRef(false);
+  const loggingPlannedRef = useRef<Set<number>>(new Set());
   useEffect(() => {
     dataReadyRef.current = dataReady;
   }, [dataReady]);
@@ -1142,6 +1143,10 @@ export default function Home() {
   }
 
   async function logPlannedMeal(id: number) {
+    // A second tap while the first is still saving would log the same meal twice.
+    if (loggingPlannedRef.current.has(id)) return;
+    loggingPlannedRef.current.add(id);
+    try {
     trackEvent("planned_meal_log", { meal_name: plannedMeals.find(m => m.id === id)?.name || null });
     const meal = plannedMeals.find(item => item.id === id);
     if (!meal) return;
@@ -1163,6 +1168,9 @@ export default function Home() {
     const saved = await saveMealState(nextHistory, nextPlan, `${meal.name} logged as eaten today`);
     if (saved) await refreshGroceryForPlan(nextPlan);
     setTab("today");
+    } finally {
+      loggingPlannedRef.current.delete(id);
+    }
   }
 
   async function logPreviousMeal(source: Meal) {
