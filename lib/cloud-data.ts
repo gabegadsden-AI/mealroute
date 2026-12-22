@@ -112,6 +112,10 @@ function dedupePlanned(meals: CloudMeal[]): CloudMeal[] {
   const seen = new Set<string>();
   const out: CloudMeal[] = [];
   for (const meal of meals) {
+    if (!meal.plannedDate || !meal.mealSlot) {
+      out.push(meal);
+      continue;
+    }
     const key = [
       String(meal.plannedDate || ""),
       String(meal.mealSlot || ""),

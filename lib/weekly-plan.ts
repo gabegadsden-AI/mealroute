@@ -117,6 +117,12 @@ export function dedupeWeeklyMeals<T extends WeeklyPlannedMeal & { name?: string 
   const seen = new Set<string>();
   const out: T[] = [];
   for (const meal of meals) {
+    // Only a dated, slotted meal can be a duplicate. Unscheduled items are
+    // left exactly as the user left them.
+    if (!meal.plannedDate || !meal.mealSlot) {
+      out.push(meal);
+      continue;
+    }
     const key = [
       String(meal.plannedDate || ""),
       String(meal.mealSlot || ""),
