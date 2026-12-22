@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { dedupePlanMeals, dedupeWeeklyMeals, eatenSlotKeys, mealsForWeek, sanitizeSlots } from "../lib/weekly-plan";
+import { dedupePlanMeals, dedupeWeeklyMeals, dropEatenSlots, eatenSlotKeys, mealsForWeek, sanitizeSlots } from "../lib/weekly-plan";
 
 // Regression: accepting a 5-day plan listed the same food twice in
 // breakfast, lunch, dinner and snack. Root cause was a palette row whose
@@ -208,5 +208,33 @@ describe("accepting a plan into a day that already has eaten meals", () => {
   it("still plans every slot on a day with nothing logged", () => {
     const toSave = incoming.filter(meal => !eaten.has(slotKey("2026-12-23", meal.mealSlot)));
     expect(toSave).toHaveLength(4);
+  });
+});
+
+describe("dropEatenSlots", () => {
+  const history = { "2026-12-22": [{ type: "Breakfast", eaten: true }, { type: "Dinner", eaten: false }] };
+  const planned = [
+    { plannedDate: "2026-12-22", mealSlot: "breakfast", name: "Oats" },
+    { plannedDate: "2026-12-22", mealSlot: "dinner", name: "Salmon" },
+    { plannedDate: "2026-12-23", mealSlot: "breakfast", name: "Oats" },
+  ];
+
+  it("drops planned meals from a slot already eaten that day", () => {
+    expect(dropEatenSlots(planned, history).map(m => `${m.plannedDate}|${m.mealSlot}`))
+      .toEqual(["2026-12-22|dinner", "2026-12-23|breakfast"]);
+  });
+
+  it("keeps the slot when the logged meal was not eaten", () => {
+    expect(dropEatenSlots(planned, history).some(m => m.mealSlot === "dinner")).toBe(true);
+  });
+
+  it("leaves the plan untouched when nothing has been eaten", () => {
+    expect(dropEatenSlots(planned, {})).toHaveLength(3);
+    expect(dropEatenSlots(planned, null)).toHaveLength(3);
+  });
+
+  it("keeps planned meals that have no date or slot", () => {
+    const loose = [{ plannedDate: undefined, mealSlot: undefined, name: "Soup" }];
+    expect(dropEatenSlots(loose, history)).toHaveLength(1);
   });
 });

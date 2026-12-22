@@ -210,3 +210,17 @@ export function eatenSlotKeys(
   });
   return keys;
 }
+
+/**
+ * Remove planned meals that sit in a slot the user has already eaten that day.
+ * Keeps a plan and the day's log from showing the same meal twice.
+ */
+export function dropEatenSlots<T extends { plannedDate?: string; mealSlot?: string }>(
+  planned: T[],
+  history: Record<string, { type?: string; eaten?: boolean }[]> | null | undefined,
+): T[] {
+  const eaten = eatenSlotKeys(history);
+  if (eaten.size === 0) return planned;
+  return planned.filter(meal =>
+    !eaten.has(`${meal.plannedDate || ""}|${String(meal.mealSlot || "").trim().toLowerCase()}`));
+}

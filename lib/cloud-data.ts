@@ -1,5 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
-import { isDateKey, normalizeMealSlot, type MealSlot } from "./weekly-plan";
+import { dropEatenSlots, isDateKey, normalizeMealSlot, type MealSlot } from "./weekly-plan";
 
 export type CloudMeal = {
   id: number;
@@ -174,10 +174,16 @@ export async function loadCloudState(supabase: SupabaseClient, userId: string) {
     days[dateKey] = [...(days[dateKey] || []), meal];
   });
 
+  // A meal the user already logged as eaten must not also sit in the plan for
+  // the same day and slot: that is what made breakfast, lunch and snack appear
+  // twice. Drop those planned rows on load and delete them, so the state heals
+  // on every device without the user removing each item by hand.
+  const openPlannedRows = dropEatenSlots(plannedRows, days);
+
   // A plan saved before the duplicate-food fix can hold two rows for the same
   // food in the same slot. Show it once, and delete the extra rows so the
   // duplicate never comes back on the next launch or on another device.
-  const planned = dedupePlanned(plannedRows);
+  const planned = dedupePlanned(openPlannedRows);
   if (planned.length < plannedRows.length) {
     const keepKeys = new Set(planned.map(meal => `planned:${meal.id}`));
     const staleKeys = (mealsResult.data || [])
