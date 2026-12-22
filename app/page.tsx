@@ -630,7 +630,12 @@ export default function Home() {
       mealSlot: meal.slot as MealSlot,
     }));
 
-    const mergedPlan = dedupeWeeklyMeals(mergeMealLists(plannedMeals, newPlanned));
+    // A newly accepted plan replaces whatever was already planned for the
+    // slots it covers, so regenerating actually applies the new portions
+    // instead of keeping the older, lower-calorie rows.
+    const incomingSlots = new Set(newPlanned.map(meal => `${meal.plannedDate}|${meal.mealSlot}`));
+    const untouchedPlan = plannedMeals.filter(meal => !incomingSlots.has(`${meal.plannedDate}|${meal.mealSlot}`));
+    const mergedPlan = dedupeWeeklyMeals([...untouchedPlan, ...newPlanned]);
     setPlannedMeals(mergedPlan);
     const saved = await saveMealState(mealHistory, mergedPlan, "AI plan accepted and saved to your weekly plan");
     if (saved) await refreshGroceryForPlan(mergedPlan);

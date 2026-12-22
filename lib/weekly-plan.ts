@@ -54,7 +54,9 @@ export function weekDateKeys(startKey: string) {
   return Array.from({ length: 7 }, (_, index) => shiftDateKey(startKey, index));
 }
 
-export function mealsForWeek<T extends WeeklyPlannedMeal & { name?: string }>(meals: T[], startKey: string) {
+export type WeeklyPlannedLike = { plannedDate?: string; mealSlot?: string; name?: string };
+
+export function mealsForWeek<T extends WeeklyPlannedLike>(meals: T[], startKey: string) {
   const dates = new Set(weekDateKeys(startKey));
   const inWeek = meals.filter(meal => meal.plannedDate && dates.has(meal.plannedDate));
   // Plans saved before the duplicate-food fix can still hold two rows for the
@@ -113,7 +115,7 @@ export function dedupePlanMeals<T extends DedupablePlanMeal>(meals: T[]): T[] {
  * the same slot. Keeps the first occurrence, so accepting a plan twice (or
  * accepting a plan that overlaps one already saved) cannot list a food twice.
  */
-export function dedupeWeeklyMeals<T extends WeeklyPlannedMeal & { name?: string }>(meals: T[]): T[] {
+export function dedupeWeeklyMeals<T extends WeeklyPlannedLike>(meals: T[]): T[] {
   const seen = new Set<string>();
   const out: T[] = [];
   for (const meal of meals) {
@@ -133,4 +135,57 @@ export function dedupeWeeklyMeals<T extends WeeklyPlannedMeal & { name?: string 
     out.push(meal);
   }
   return out;
+}
+
+// ─── Portion sizing ───────────────────────────────────────────────────
+// A meal slot has a calorie budget. Dividing it between the foods and
+// capping each portion is what made plans land far below the user's goal:
+// a 550 kcal breakfast built from foods around 60 kcal/100g needs ~900g,
+// the cap stopped it at 300g, and the shortfall was never recovered.
+// allocateSlotGrams divides the budget, then hands any leftover calories
+// to the foods that still have room, so the slot gets as close to its
+// budget as the portion limits allow.
+
+export type PortionFood = { caloriesPer100g: number };
+
+export function allocateSlotGrams(
+  foods: PortionFood[],
+  shares: number[],
+  targetCalories: number,
+  minGrams: number,
+  maxGrams: number,
+): number[] {
+  const count = foods.length;
+  if (count === 0) return [];
+
+  const kcalPerGram = foods.map(food => Math.max(0, Number(food.caloriesPer100g) || 0) / 100);
+  const grams = foods.map((_, i) => {
+    const share = Number(shares[i]) || 0;
+    if (kcalPerGram[i] <= 0) return minGrams;
+    const raw = (targetCalories * share) / kcalPerGram[i];
+    return Math.min(Math.max(raw, minGrams), maxGrams);
+  });
+
+  // Hand the shortfall to foods with headroom until the budget is met or
+  // every portion is at its cap.
+  for (let pass = 0; pass < 8; pass++) {
+    const achieved = grams.reduce((sum, g, i) => sum + g * kcalPerGram[i], 0);
+    const deficit = targetCalories - achieved;
+    if (deficit <= Math.max(1, targetCalories * 0.01)) break;
+
+    const headroomCalories = grams.map((g, i) =>
+      kcalPerGram[i] > 0 ? Math.max(0, maxGrams - g) * kcalPerGram[i] : 0,
+    );
+    const totalHeadroom = headroomCalories.reduce((sum, value) => sum + value, 0);
+    if (totalHeadroom <= 0) break;
+
+    const toAdd = Math.min(deficit, totalHeadroom);
+    foods.forEach((_, i) => {
+      if (headroomCalories[i] <= 0) return;
+      const extra = (toAdd * headroomCalories[i]) / totalHeadroom / kcalPerGram[i];
+      grams[i] = Math.min(maxGrams, grams[i] + extra);
+    });
+  }
+
+  return grams.map(g => Math.min(maxGrams, Math.max(minGrams, Math.round(g / 5) * 5)));
 }

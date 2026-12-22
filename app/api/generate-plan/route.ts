@@ -1,6 +1,6 @@
 import { createClient } from "../../../lib/supabase/server";
 import { computeEntitlement, SCHEMA_LAG_STATUS } from "../../../lib/entitlements";
-import { sanitizeSlots, dedupePlanMeals } from "../../../lib/weekly-plan";
+import { sanitizeSlots, dedupePlanMeals, allocateSlotGrams } from "../../../lib/weekly-plan";
 
 type GeneratePlanRequest = {
   days?: number;
@@ -40,11 +40,14 @@ const SLOT_MIN_GRAMS: Record<string, number> = {
   snack: 20,
 };
 
+// Upper bound per food. These were tight enough that meals built from
+// ordinary whole foods (yoghurt, rice, chicken, vegetables) could not reach
+// their calorie budget, so a 2,200 kcal goal produced ~1,200 kcal days.
 const SLOT_MAX_GRAMS: Record<string, number> = {
-  breakfast: 300,
-  lunch: 400,
-  dinner: 400,
-  snack: 200,
+  breakfast: 600,
+  lunch: 700,
+  dinner: 700,
+  snack: 400,
 };
 
 const SLOT_LABELS: Record<string, string> = {
@@ -288,20 +291,22 @@ export async function POST(request: Request) {
         const dayFoods = pickFoodsForDay(slotFoods, dayIdx);
 
         const slotCalories = Math.round(calorieGoal * SLOT_CALORIE_SHARE[slot]);
+        const minG = SLOT_MIN_GRAMS[slot] || 30;
+        const maxG = SLOT_MAX_GRAMS[slot] || 300;
 
-        for (const { food, share } of dayFoods) {
-          const caloriesPerFood = slotCalories * share;
-          let grams: number;
-          if (food.caloriesPer100g > 0) {
-            grams = Math.round((caloriesPerFood / food.caloriesPer100g) * 100);
-          } else {
-            grams = SLOT_MIN_GRAMS[slot] || 50;
-          }
+        // Size every portion against the slot's calorie budget together, so
+        // leftover calories from a food that hit its cap go to the foods that
+        // still have room instead of being lost.
+        const gramsForSlot = allocateSlotGrams(
+          dayFoods.map(item => item.food),
+          dayFoods.map(item => item.share),
+          slotCalories,
+          minG,
+          maxG,
+        );
 
-          const minG = SLOT_MIN_GRAMS[slot] || 30;
-          const maxG = SLOT_MAX_GRAMS[slot] || 300;
-          grams = Math.max(minG, Math.min(maxG, grams));
-          grams = Math.round(grams / 5) * 5;
+        for (const [foodIdx, { food }] of dayFoods.entries()) {
+          const grams = gramsForSlot[foodIdx];
 
           const calories = Math.round((food.caloriesPer100g * grams) / 100);
           const protein = round1((food.proteinPer100g * grams) / 100);
