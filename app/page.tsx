@@ -81,6 +81,7 @@ import {
   sanitizeSlots,
   dedupePlanMeals,
   dedupeWeeklyMeals,
+  dropEatenSlots,
   eatenSlotKeys,
   type MealSlot,
 } from "../lib/weekly-plan";
@@ -234,6 +235,31 @@ export default function Home() {
   }, [dataReady]);
   const [mealHistory, setMealHistory] = useState<MealHistory>({});
   const [plannedMeals, setPlannedMeals] = useState<Meal[]>([]);
+  const [resumeTick, setResumeTick] = useState(0);
+
+  // A meal already logged as eaten must never show up in the plan for that day.
+  // Computed at render so a cached page, a resumed app or a slow sync cannot
+  // bring breakfast, lunch or a snack back after it has been eaten.
+  const visiblePlannedMeals = useMemo(
+    () => dropEatenSlots(plannedMeals, mealHistory),
+    [plannedMeals, mealHistory, resumeTick],
+  );
+
+  useEffect(() => {
+    if (visiblePlannedMeals.length === plannedMeals.length) return;
+    setPlannedMeals(visiblePlannedMeals);
+    void saveMealState(mealHistory, visiblePlannedMeals, "");
+  }, [visiblePlannedMeals, plannedMeals.length, mealHistory]);
+
+  useEffect(() => {
+    const recheck = () => { if (!document.hidden) setResumeTick(tick => tick + 1); };
+    document.addEventListener("visibilitychange", recheck);
+    window.addEventListener("focus", recheck);
+    return () => {
+      document.removeEventListener("visibilitychange", recheck);
+      window.removeEventListener("focus", recheck);
+    };
+  }, []);
   const [planWeekStart, setPlanWeekStart] = useState("");
   const [groceryWeekStart, setGroceryWeekStart] = useState("");
   const [savedProducts, setSavedProducts] = useState<SavedPackagedProduct[]>([]);
@@ -476,7 +502,8 @@ export default function Home() {
         const cachedDays = cachedHistory?.days || { [today]: [] };
         if (!cachedDays[today]) cachedDays[today] = [];
         setMealHistory(cachedDays);
-        setPlannedMeals(cachedHistory?.planned || []);
+        // The cached copy can hold meals that were since logged, so heal it too.
+        setPlannedMeals(dropEatenSlots(cachedHistory?.planned || [], cachedDays));
         setSavedProducts(cachedProducts);
         setGroceryReady(true);
         notify("Cloud data is temporarily unavailable. Showing this account’s last saved copy.");
@@ -1712,7 +1739,7 @@ export default function Home() {
                         </div>
                         {planError && <p style={{ color: "#c75b39", fontSize: "11px", margin: "12px 0 0" }}>{planError}</p>}
                       </div>
-                      <Plan meals={plannedMeals} weekStart={planWeekStart || weekStartKey()} onWeekChange={setPlanWeekStart} onSchedule={updatePlannedMealSchedule} onRemove={removePlannedMeal} onLog={logPlannedMeal} onReviewGrocery={openWeeklyGrocery} focusDate={focusPlanDate} />
+                      <Plan meals={visiblePlannedMeals} weekStart={planWeekStart || weekStartKey()} onWeekChange={setPlanWeekStart} onSchedule={updatePlannedMealSchedule} onRemove={removePlannedMeal} onLog={logPlannedMeal} onReviewGrocery={openWeeklyGrocery} focusDate={focusPlanDate} />
                       <div style={{ marginTop: "16px", display: "flex", gap: "8px", flexWrap: "wrap" }}>
                         <button
                           className="primary"
